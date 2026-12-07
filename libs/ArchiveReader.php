@@ -30,6 +30,37 @@ final class ArchiveReader
         return $values;
     }
 
+    public static function kilowattDivisor(string $unit): int
+    {
+        return match ($unit) {
+            'W' => 1000,
+            'kW' => 1,
+            default => throw new RuntimeException('Invalid archive power unit; expected kW or W.'),
+        };
+    }
+
+    /** Hourly means indexed by timestamp, always in kW. */
+    public function powerHours(int $id, int $from, int $to, string $unit): array
+    {
+        $divisor = self::kilowattDivisor($unit);
+        $hours = $this->hours($id, $from, $to);
+        return $divisor === 1 ? $hours : array_map(static fn(float $value): float => $value / $divisor, $hours);
+    }
+
+    /** Normalize the carry-in and each subsequent sample before freezing powerTail. */
+    public function powerChanges(int $id, int $from, int $to, string $unit): array
+    {
+        $divisor = self::kilowattDivisor($unit);
+        $rows = $this->changes($id, $from, $to, true);
+        if ($divisor !== 1) {
+            foreach ($rows as &$row) {
+                $row['Value'] = Forecast::number($row['Value'] ?? null, 'archive power') / $divisor;
+            }
+            unset($row);
+        }
+        return $rows;
+    }
+
     public function duty(int $id, int $from, int $to): array
     {
         $this->validate($id, 0);

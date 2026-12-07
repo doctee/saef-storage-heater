@@ -21,6 +21,15 @@
       "caption": "Geprüfte Datenquellen (JSON)"
     },
     {
+      "type": "Select",
+      "name": "PowerUnit",
+      "caption": "Einheit der archivierten Heizleistung",
+      "options": [
+        {"caption": "Kilowatt (kW)", "value": "kW"},
+        {"caption": "Watt (W)", "value": "W"}
+      ]
+    },
+    {
       "type": "ValidationTextBox",
       "name": "ModelJSON",
       "caption": "Kalibriertes Modell (JSON)"

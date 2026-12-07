@@ -6,7 +6,7 @@ Beobachtendes Symcon-Modul für Nachtladung und Prognosevergleich. Es schaltet k
 
 Nach Veröffentlichung der Bibliothek in Symcons Modulverwaltung unter **Modules → +** die Repository-URL `https://github.com/doctee/saef-storage-heater` hinzufügen. Anschließend eine Instanz **Nachtspeicher Prognose** anlegen. Sie startet deaktiviert. Quellenzuordnung, Beginn verlässlicher Daten und ein zum Objekt passendes trainiertes Modell konfigurieren; erst nach Prüfung die Beobachtung aktivieren.
 
-Voraussetzungen: PHP ab 8.2, Symcon ab 8.0, OpenMeteoWeather mit Stundenprognose, archivierter separater kWh-Zähler (Zähleraggregation), kW-Leistung, Außentemperatur, zwei Raumtemperaturen und boolesche Betriebszustände. Die Installation oder Nutzung benötigt keine privaten Zugangsdaten in dieser Bibliothek.
+Voraussetzungen: PHP ab 8.2, Symcon ab 8.0, OpenMeteoWeather mit Stundenprognose, archivierter separater kWh-Zähler (Zähleraggregation), archivierte Leistung in kW oder W (Eigenschaft `PowerUnit`, Standard kW), Außentemperatur, zwei Raumtemperaturen und boolesche Betriebszustände. Die Installation oder Nutzung benötigt keine privaten Zugangsdaten in dieser Bibliothek.
 
 ## Bedienung
 

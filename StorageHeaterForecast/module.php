@@ -60,6 +60,7 @@ class StorageHeaterForecast extends IPSModule
         $this->createProfileComparison();
         $this->RegisterPropertyBoolean('Enabled', false);
         $this->RegisterPropertyString('BindingsJSON', '{}');
+        $this->RegisterPropertyString('PowerUnit', 'kW');
         $this->RegisterPropertyString('ModelJSON', '{}');
         $this->RegisterPropertyString('HistoryStart', '');
         $this->RegisterPropertyInteger('WeatherMaxAgeMinutes', 180);
@@ -359,6 +360,11 @@ class StorageHeaterForecast extends IPSModule
         $model = Forecast::decode($this->ReadPropertyString('ModelJSON'));
         Forecast::validateModel($model);
         $config = ['bindings' => $b, 'model' => $model, 'historyStart' => $history->getTimestamp()];
+        $unit = $this->ReadPropertyString('PowerUnit');
+        // Keep the legacy kW configuration hash, including in derived comparisons.
+        if (ArchiveReader::kilowattDivisor($unit) !== 1) {
+            $config['powerUnit'] = $unit;
+        }
         $config['hash'] = SAEF_CreateConfigurationHash($config);
         return $config;
     }
@@ -366,7 +372,7 @@ class StorageHeaterForecast extends IPSModule
     private function emptyRecord(array $cycle, array $config, int $now, string $reason): array
     {
         return ['cycle' => $cycle, 'createdAt' => $now, 'configurationHash' => $config['hash'],
-            'bindings' => $config['bindings'], 'historyStart' => $config['historyStart'],
+            'bindings' => $config['bindings'], 'powerUnit' => $config['powerUnit'] ?? 'kW', 'historyStart' => $config['historyStart'],
             'forecast' => null, 'forecastReason' => $reason, 'measurement' => null];
     }
 
@@ -454,7 +460,7 @@ class StorageHeaterForecast extends IPSModule
         $cycle = $record['cycle'];
         $archive = new ArchiveReader($b['archive'], $record['historyStart']);
         $energy = $archive->hours($b['energy'], $cycle['start'], $cycle['end'], true);
-        $power = $archive->hours($b['power'], $cycle['start'], $cycle['end']);
+        $power = $archive->powerHours($b['power'], $cycle['start'], $cycle['end'], $record['powerUnit'] ?? 'kW');
         $states = [];
         foreach (['enabled', 'reduced', 'fan', 'auxiliary', 'presence'] as $key) {
             if (isset($b[$key])) {
