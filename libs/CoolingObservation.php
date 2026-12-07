@@ -47,6 +47,9 @@ trait CoolingObservation
         $c = ['model' => $model, 'bindings' => $config['bindings'] + $extra, 'historyStart' => $config['historyStart'],
             'sensorMaxAgeSeconds' => $this->ReadPropertyInteger('SensorMaxAgeMinutes') * 60,
             'weatherMaxAgeSeconds' => $this->ReadPropertyInteger('WeatherMaxAgeMinutes') * 60];
+        if (isset($config['powerUnit'])) {
+            $c['powerUnit'] = $config['powerUnit'];
+        }
         $c['hash'] = SAEF_CreateConfigurationHash($c);
         return $c;
     }
@@ -164,7 +167,7 @@ trait CoolingObservation
             }
         }
         $points = Cooling::predict($c['model'], $current, $weather, $now, $cycle['end']);
-        return ['date' => $cycle['date'], 'configurationHash' => $c['hash'], 'bindings' => $b,
+        return ['date' => $cycle['date'], 'configurationHash' => $c['hash'], 'bindings' => $b, 'powerUnit' => $c['powerUnit'] ?? 'kW',
             'historyStart' => $c['historyStart'], 'forecast' => ['issuedAt' => $now, 'end' => $cycle['end'],
                 'model' => $c['model'], 'initial' => $current, 'weather' => $weather, 'weatherFetchedAt' => $fetched,
                 'context' => $context, 'fireplaceKnownAtIssue' => FireplaceLog::classify(FireplaceLog::read($this->ReadAttributeString('FireplaceLog')), ['start' => $now, 'end' => $cycle['end']], $now),

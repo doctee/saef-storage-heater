@@ -268,7 +268,7 @@ trait WarmingObservation
             $hours += $a->hours($b['energy'], $t, min($end, $t + 48 * 3600), true);
         }
         $fan = $this->warmingRows($a, $b['fan'], $from, $now, true);
-        $power = $a->changes($b['power'], $end, $now, true);
+        $power = $a->powerChanges($b['power'], $end, $now, $c['powerUnit'] ?? 'kW');
         usort($power, static fn(array $a, array $b): int => $a['TimeStamp'] <=> $b['TimeStamp']);
         $last = $power === [] ? null : end($power);
         if (
@@ -399,7 +399,7 @@ trait WarmingObservation
             $f['visit'] = $visit;
         }
         $f['points'] = Warming::predict($f);
-        return ['configurationHash' => $c['hash'], 'bindings' => $b, 'historyStart' => $c['historyStart'],
+        return ['configurationHash' => $c['hash'], 'bindings' => $b, 'powerUnit' => $c['powerUnit'] ?? 'kW', 'historyStart' => $c['historyStart'],
             'forecast' => $f, 'actual' => [], 'measurementErrors' => [], 'settledAt' => null, 'checkedAt' => 0];
     }
 

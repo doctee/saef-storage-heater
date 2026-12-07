@@ -258,7 +258,7 @@ trait FanComparisonObservation
             }
             try {
                 $energy = $a->hours($r['bindings']['energy'], $cycle['start'], $cycle['end'], true);
-                $power = $a->hours($r['bindings']['power'], $cycle['start'], $cycle['end']);
+                $power = $a->powerHours($r['bindings']['power'], $cycle['start'], $cycle['end'], $r['powerUnit'] ?? 'kW');
                 $kwh = array_sum($energy);
                 $integral = array_sum($power);
                 if ($kwh < 0 || abs($kwh - $integral) > max(1, .1 * $kwh)) {
