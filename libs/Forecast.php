@@ -68,19 +68,36 @@ final class Forecast
         if ($to <= $from || $to - $from > 48 * 3600) {
             throw new RuntimeException('Invalid duty window.');
         }
-        usort($rows, static fn(array $a, array $b): int => $a['TimeStamp'] <=> $b['TimeStamp']);
+        $groups = [];
+        foreach ($rows as $row) {
+            $t = $row['TimeStamp'] ?? null;
+            $v = $row['Value'] ?? null;
+            if (!is_int($t) || !in_array($v, [false, true, 0, 1], true)) {
+                throw new RuntimeException('Invalid boolean archive record.');
+            }
+            $groups[$t][] = $row;
+        }
+        ksort($groups, SORT_NUMERIC);
+        $times = array_keys($groups);
         $state = null;
         $cursor = $from;
         $seconds = 0;
         $changes = 0;
-        $last = null;
-        foreach ($rows as $row) {
-            $t = $row['TimeStamp'] ?? null;
-            $v = $row['Value'] ?? null;
-            if (!is_int($t) || ($last !== null && $t <= $last) || !in_array($v, [false, true, 0, 1], true)) {
-                throw new RuntimeException('Invalid boolean archive record.');
+        $duplicates = 0;
+        foreach ($times as $index => $t) {
+            $group = $groups[$t];
+            $duplicates += count($group) - 1;
+            $v = (int) $group[0]['Value'];
+            $conflict = false;
+            foreach ($group as $row) {
+                if ((int) $row['Value'] !== $v) {
+                    $conflict = true;
+                    break;
+                }
             }
-            $last = $t;
+            if ($conflict) {
+                $v = self::lastingState($group, $t, $times[$index + 1] ?? null, $to);
+            }
             if ($t <= $from) {
                 $state = (int) $v;
                 continue;
@@ -92,7 +109,8 @@ final class Forecast
                 throw new RuntimeException('Missing boolean carry-in.');
             }
             $seconds += ($t - $cursor) * $state;
-            $changes += $state !== (int) $v ? 1 : 0;
+            // Count a zero-second round trip conservatively for control-change guards.
+            $changes += $state !== $v ? 1 : ($conflict ? 2 : 0);
             $cursor = $t;
             $state = (int) $v;
         }
@@ -100,7 +118,51 @@ final class Forecast
             throw new RuntimeException('Missing boolean carry-in.');
         }
         $seconds += ($to - $cursor) * $state;
-        return ['hours' => $seconds / 3600, 'changes' => $changes];
+        $result = ['hours' => $seconds / 3600, 'changes' => $changes];
+        if ($duplicates > 0) {
+            $result['duplicateRows'] = $duplicates;
+        }
+        return $result;
+    }
+
+    /** Equal timestamps have no reliable row order. Require a unique lasting interval. */
+    private static function lastingState(array $group, int $time, ?int $next, int $to): int
+    {
+        $state = null;
+        foreach ($group as $row) {
+            $duration = $row['Duration'] ?? null;
+            if (!is_int($duration) || $duration < 0) {
+                throw new RuntimeException('Ambiguous boolean duration at ' . $time);
+            }
+            if ($duration === 0) {
+                continue;
+            }
+            if ($state !== null || ($next !== null ? $duration !== $next - $time : $duration < $to - $time)) {
+                throw new RuntimeException('Conflicting boolean intervals at ' . $time);
+            }
+            $state = (int) $row['Value'];
+        }
+        return $state ?? throw new RuntimeException('No lasting boolean interval at ' . $time);
+    }
+
+    /** Prospective daily comparison only. Keep the provider curve and official features intact. */
+    public static function weatherComparison(array $daily): array
+    {
+        $sample = $daily['freshness']['outside'];
+        $age = $daily['issuedAt'] - $sample['updatedAt'];
+        $outside = $sample['value'];
+        $first = $daily['weather']['points'][0]['temperature'];
+        $comparison = ['method' => 'half_evening_offset_v1', 'ageSeconds' => $age];
+        if ($age < 0 || $age > 900 || $outside < -60 || $outside > 60) {
+            return $comparison + ['status' => 'invalid_or_stale_sample'];
+        }
+        $offset = max(-1.0, min(1.0, ($outside - $first) / 2));
+        $mean = $daily['weather']['mean'] + $offset;
+        $features = $daily['features'];
+        $features['hdd_night'] = max(0.0, 15 - $mean);
+        $features['hdd_reduced'] = $features['hdd_night'] * $features['reduced'];
+        $prediction = self::predict($daily['model'], $features, $daily['issuedAt']);
+        return $comparison + ['status' => 'saved', 'offsetKelvin' => $offset, 'mean' => $mean] + $prediction;
     }
 
     /** Provider points are instantaneous temperatures; pairwise trapezoidal integration. */

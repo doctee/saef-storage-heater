@@ -67,9 +67,25 @@ final class ArchiveReader
         if (IPS_GetVariable($id)['VariableType'] !== VARIABLETYPE_BOOLEAN || $from < $this->historyStart || $to > time() || $to <= $from || $to - $from > 48 * 3600) {
             throw new RuntimeException('Invalid boolean archive window.');
         }
-        $seed = AC_GetLoggedValues($this->archive, $id, $this->historyStart, $from, 1);
-        $rows = AC_GetLoggedValues($this->archive, $id, $from + 1, $to - 1, 2000);
-        if (!is_array($seed) || !is_array($rows) || count($seed) !== 1 || count($rows) >= 2000) {
+        // Read enough predecessors to detect a tie even exactly at the window boundary.
+        $seed = AC_GetLoggedValues($this->archive, $id, $this->historyStart, $from, 2);
+        if (!is_array($seed) || !is_int($seed[0]['TimeStamp'] ?? null) || $seed[0]['TimeStamp'] > $from) {
+            throw new RuntimeException('Missing boolean carry-in.');
+        }
+        $at = $seed[0]['TimeStamp'];
+        if (isset($seed[1]) && $seed[1]['TimeStamp'] === $at) {
+            $seed = AC_GetLoggedValues($this->archive, $id, $at, $at, 2000);
+            if (
+                !is_array($seed) || count($seed) < 2 || count($seed) >= 2000
+                || array_unique(array_column($seed, 'TimeStamp')) !== [$at]
+            ) {
+                throw new RuntimeException('Incomplete boolean carry-in group.');
+            }
+        } else {
+            $seed = [$seed[0]];
+        }
+        $rows = $to - $from === 1 ? [] : AC_GetLoggedValues($this->archive, $id, $from + 1, $to - 1, 2000);
+        if (!is_array($rows) || count($rows) >= 2000) {
             throw new RuntimeException('Incomplete or saturated boolean archive.');
         }
         return Forecast::duty(array_merge($seed, $rows), $from, $to);

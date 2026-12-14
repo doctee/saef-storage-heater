@@ -284,3 +284,19 @@ journal, daily 21:45 calculation, thermal simulation, controller or schedule is
 rewritten. Existing `candidate` and `reference` JSON keys keep their meaning.
 The five-minute observer refreshes the view without an extra model run.
 The limited warming-phase validation does not establish general daily accuracy.
+
+## Version 0.13.0
+
+Bei zeitgleichen Schaltmeldungen wertet die Laufzeitberechnung identische
+Zustände einmal aus. Bei Widersprüchen muss genau ein Eintrag mit positiver
+Dauer bis zur nächsten Meldung oder bis mindestens zum Fensterende reichen.
+Unklare Fälle bleiben Fehler. Das Archiv bleibt unverändert.
+
+Die Abendprognose speichert zusätzlich `forecast.weatherComparison`.
+Für diese Variante wird die halbe Differenz zwischen der lokalen Außentemperatur
+bei Ausgabe und der ersten Wetterprognose für 22 Uhr zum Nachtmittel addiert,
+begrenzt auf ±1 K. Messungen älter als 15 Minuten werden ausgelassen.
+`measurement.diagnostics.weatherComparison` enthält später die Abweichungen
+der Variante in kWh und bei vorhandener Außenmessung in Kelvin.
+Die Hauptprognose, der angezeigte mittlere Fehler und die Aufwärmvergleiche
+verwenden weiter ihre bisherige Wetterberechnung.
