@@ -125,7 +125,7 @@ class StorageHeaterForecast extends IPSModule
                 $this->RegisterReference($id);
             }
             SAEF_UpdateRegistryEntry($this->GetIDForIdent('Registry'), 'configurationHash', $config['hash']);
-            SAEF_UpdateRegistryEntry($this->GetIDForIdent('Registry'), 'version', '0.8.0');
+            SAEF_UpdateRegistryEntry($this->GetIDForIdent('Registry'), 'version', '0.13.0');
             $this->configureCooling($config);
             $this->configurePlan($config);
             $this->configureWarming($config);
@@ -420,13 +420,14 @@ class StorageHeaterForecast extends IPSModule
         $previousDate = (new DateTimeImmutable($cycle['date']))->modify('-1 day')->format('Y-m-d');
         $previous = Forecast::cycle($previousDate, 'Europe/Berlin');
         $outside = $archive->hours($b['outside'], $cutoff - 24 * 3600, $cutoff);
+        $fanDuty = $archive->duty($b['fan'], $cutoff - 24 * 3600, $cutoff);
         $features = [
             'hdd_night' => max(0.0, 15 - $weather['mean']), 'reduced' => (int) $reduced,
             'hdd_reduced' => max(0.0, 15 - $weather['mean']) * (int) $reduced,
             'gallery' => array_values($archive->hours($b['gallery'], $cutoff - 3600, $cutoff))[0],
             'sofa' => array_values($archive->hours($b['sofa'], $cutoff - 3600, $cutoff))[0],
             'previous_charge' => array_sum($archive->hours($b['energy'], $previous['start'], $previous['end'], true)),
-            'fan_hours' => $archive->duty($b['fan'], $cutoff - 24 * 3600, $cutoff)['hours'],
+            'fan_hours' => $fanDuty['hours'],
             'outside_previous' => array_sum($outside) / count($outside),
         ];
         $operatingPlan = null;
@@ -450,6 +451,15 @@ class StorageHeaterForecast extends IPSModule
         $record['forecast'] = $result + ['issuedAt' => $issuedAt, 'contextReadAt' => $now, 'features' => $features, 'weather' => $weather,
             'operatingPlan' => $operatingPlan, 'weatherFetchedAt' => $weatherLast, 'freshness' => $freshness, 'model' => $config['model']];
         $record['forecast']['fireplaceKnownAtIssue'] = FireplaceLog::classify(FireplaceLog::read($this->ReadAttributeString('FireplaceLog')), $cycle, $issuedAt);
+        if (isset($fanDuty['duplicateRows'])) {
+            $record['forecast']['fanDuplicateRows'] = $fanDuty['duplicateRows'];
+        }
+        if ($assumptions === [] && $issuedAt >= $cycle['issueFrom']) {
+            $record['forecast']['weatherComparison'] = Forecast::weatherComparison($record['forecast']);
+        }
+        if ($this->now() >= $cycle['start']) {
+            throw new RuntimeException('Issue window ended before saving; no forecast saved.');
+        }
         $record['forecastReason'] = 'forecast_saved';
         return $record;
     }
@@ -476,9 +486,16 @@ class StorageHeaterForecast extends IPSModule
         $difference = abs($charge - array_sum($power));
         $diagnostics = [];
         if ($record['forecast'] !== null) {
+            $candidate = $record['forecast']['weatherComparison'] ?? null;
+            if (($candidate['status'] ?? null) === 'saved') {
+                $diagnostics['weatherComparison'] = ['errorKwh' => $candidate['kwh'] - $charge];
+            }
             try {
                 $outside = $archive->hours($b['outside'], $cycle['start'], $cycle['end']);
                 $actualMean = array_sum($outside) / count($outside);
+                if (isset($diagnostics['weatherComparison'])) {
+                    $diagnostics['weatherComparison']['errorKelvin'] = $candidate['mean'] - $actualMean;
+                }
                 $diagnostics['weather'] = ['measuredMean' => $actualMean,
                     'forecastMean' => $record['forecast']['weather']['mean'],
                     'errorKelvin' => $record['forecast']['weather']['mean'] - $actualMean,

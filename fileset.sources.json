@@ -19,20 +19,20 @@
         {
             "source": "case-studies/storage-heater/distribution/StorageHeaterForecast/module.php",
             "target": "StorageHeaterForecast/module.php",
-            "sha256": "786d0cfd7fd078377f43a6de81b84033830abb5517f3ea78ea41c463319179cb",
-            "bytes": 29981
+            "sha256": "d077da4d0f83e1a1bd7eaeb9ef62782d493be3fc2c8a2969624faf9e387f9549",
+            "bytes": 30924
         },
         {
             "source": "case-studies/storage-heater/distribution/library.json",
             "target": "library.json",
-            "sha256": "24891c209ef081d0536170124ab72e7111ed00809b28f0793df084383a5ced97",
+            "sha256": "38394a3319c505b0ecfd51a65169821d029ee21835cac1efee9469d4fb77354e",
             "bytes": 370
         },
         {
             "source": "case-studies/storage-heater/distribution/libs/ArchiveReader.php",
             "target": "libs/ArchiveReader.php",
-            "sha256": "e5158d78cae1410b5a6a8dbc29e8d8d4cdc4a0c374025c07cdd5b60898228074",
-            "bytes": 4465
+            "sha256": "867adf5389c6e8e71f949b29745a22e38c22e2a9d59af2b573e1b214543ba31a",
+            "bytes": 5242
         },
         {
             "source": "case-studies/storage-heater/distribution/libs/ChargeProfile.php",
@@ -91,8 +91,8 @@
         {
             "source": "case-studies/storage-heater/distribution/libs/Forecast.php",
             "target": "libs/Forecast.php",
-            "sha256": "22e8cbf2b7c3a985b7cca223d9c79b746634cfa18333182040aff2e8a502e92d",
-            "bytes": 8139
+            "sha256": "e83dcd2ae58621285b726ed306d1ec1666bc6fc8a366353be78ed036ed835255",
+            "bytes": 10874
         },
         {
             "source": "case-studies/storage-heater/distribution/libs/HeatingPlan.php",
@@ -185,7 +185,7 @@
             "bytes": 4358
         }
     ],
-    "filesetSha256": "095e90b484ed0c58507a0b193a8478dad8fbbedf3a5da62763eff424a2d59472",
+    "filesetSha256": "eb433f779de7442748f122dda594de6f60c28d7770240402ea7964f035db4a3b",
     "builderVersion": "1.0.0",
     "license": {
         "identifier": "PolyForm-Noncommercial-1.0.0",
