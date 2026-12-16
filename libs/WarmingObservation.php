@@ -489,9 +489,12 @@ trait WarmingObservation
         return $r;
     }
 
+    // Render once after the paired observation in the same protected refresh.
+    private string $warmingControl = '';
+
     private function warmingDisplay(array $journal, string $status): void
     {
         $this->SetValue('WarmingStatus', $status);
-        $this->SetValue('WarmingComparison', WarmingView::render($journal, $status));
+        $this->warmingControl = WarmingView::render($journal, $status);
     }
 }
