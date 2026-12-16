@@ -6,7 +6,7 @@ namespace SAEF\StorageHeater;
 
 use RuntimeException;
 
-/** Separate experiment: change only charge timing, preserving each charge-plan segment's energy. */
+/** Paired thermal forecasts with a fixed distribution and optional frozen fan energy. */
 final class ChargeProfile
 {
     public static function validate(array $p): void
@@ -124,6 +124,63 @@ final class ChargeProfile
             'assumption' => 'Same energy per charge-state segment; elapsed-bin shape, capped and renormalized. No grid interruptions known.'];
     }
 
+    /** One pass. The fan energy is already frozen. Never feed simulated runtime back into it. */
+    public static function couple(array $f, array $source): array
+    {
+        $g = $source['forecast'];
+        $fan = $g['fanComparison'];
+        $first = $f['profileComparison']['firstWarmingNight'];
+        $copy = $f;
+        unset($copy['profileComparison'], $copy['issuedAt'], $copy['beforePhase']);
+        $base = $g;
+        unset($base['fanComparison'], $base['issuedAt'], $base['beforePhase']);
+        if (
+            ($source['evaluation']['eligible'] ?? false) !== true
+            || SAEF_CreateConfigurationHash($g) !== $source['forecastHash']
+            || SAEF_CreateConfigurationHash($copy) !== SAEF_CreateConfigurationHash($base)
+            || $fan['method'] !== 'one_pass_charge_time_weighted_reduction_v2'
+            || $fan['firstWarmingNight'] !== $first || !isset($fan['nights'][$first['date']])
+            || !$g['beforePhase'] || $g['issuedAt'] < $g['start'] || $g['issuedAt'] >= min($f['phaseStart'], $first['start'])
+        ) {
+            throw new RuntimeException('Kein passender vorab gespeicherter Ventilatorstand.');
+        }
+        $copy = $f;
+        $energy = [];
+        foreach ($f['chargeNights'] as $date => $scenarios) {
+            $cycle = Forecast::cycle($date, 'Europe/Berlin');
+            if ($cycle['start'] < $first['start'] || $cycle['end'] > $f['end']) {
+                continue;
+            }
+            $night = $fan['nights'][$date] ?? null;
+            if ($night === null || $night['cycle'] !== $cycle || !$night['chargePlan']['enabled']) {
+                throw new RuntimeException('Keine durchgehend freigegebene Nacht.');
+            }
+            $fraction = (float) $night['chargePlan']['reducedChargeFraction'];
+            if ($fraction !== 0.0 && $fraction !== 1.0) {
+                throw new RuntimeException('Wechsel der Absenkung während der Ladung.');
+            }
+            $kwh = Forecast::number($night['predictions']['candidate']['kwh'], 'fan kWh');
+            if ($kwh < 0 || $kwh > $night['chargePlan']['chargeHours'] * $f['maxPowerKw'] + 1e-8) {
+                throw new RuntimeException('Ventilatorenergie außerhalb der Ladegrenzen.');
+            }
+            $energy[$date] = $kwh;
+            $copy['chargeNights'][$date][$fraction === 1.0 ? 'reduced' : 'normal']['kwh'] = $kwh;
+        }
+        if (!isset($energy[$first['date']])) {
+            throw new RuntimeException('Erste Aufwärmnacht fehlt.');
+        }
+        $schedule = self::schedule($copy, $f['profileComparison']['profile']);
+        foreach ($energy as $date => $kwh) {
+            $cycle = $fan['nights'][$date]['cycle'];
+            if (abs(self::energy($schedule, $cycle['start'] + 3600, $cycle['end']) - $kwh) > 1e-8) {
+                throw new RuntimeException('Ladeprofil weicht von der geplanten Nachtenergie ab.');
+            }
+        }
+        return ['method' => 'frozen_fan_energy_charge_profile_v1', 'sourceHash' => $source['forecastHash'],
+            'sourceIssuedAt' => $g['issuedAt'], 'nightKwh' => $energy, 'schedule' => $schedule,
+            'points' => Warming::predict($copy, $schedule)];
+    }
+
     public static function journal(string $json): array
     {
         $j = Warming::journal($json);
@@ -141,7 +198,19 @@ final class ChargeProfile
             ) {
                 throw new RuntimeException('Invalid prospective profile comparison.');
             }
-            foreach ($p['points'] as $point) {
+            $pair = $f['coupled'] ?? null;
+            if (
+                $pair !== null && (
+                    $pair['method'] !== 'frozen_fan_energy_charge_profile_v1'
+                    || !preg_match('/^[a-f0-9]{64}$/D', $pair['sourceHash'])
+                    || $pair['sourceIssuedAt'] > $f['issuedAt'] || $pair['sourceIssuedAt'] < $f['start']
+                    || !isset($pair['nightKwh'][$p['firstWarmingNight']['date']]) || !is_array($pair['schedule'])
+                    || array_column($pair['points'], 'time') !== array_column($f['points'], 'time')
+                )
+            ) {
+                throw new RuntimeException('Invalid coupled forecast.');
+            }
+            foreach (array_merge($p['points'], $pair['points'] ?? []) as $point) {
                 Forecast::number($point['gallery'] ?? null, 'gallery');
                 Forecast::number($point['sofa'] ?? null, 'sofa');
             }
@@ -157,24 +226,46 @@ final class ChargeProfile
         foreach (['gallery', 'sofa'] as $room) {
             $metrics[$room] = ['reference' => Warming::metrics($r, $room, $diagnostic), 'profile' => Warming::metrics($candidate, $room, $diagnostic)];
         }
+        if (isset($r['forecast']['coupled'])) {
+            $candidate['forecast']['points'] = $r['forecast']['coupled']['points'];
+            foreach (['reference' => $r, 'coupled' => $candidate] as $key => $record) {
+                $points = $record['forecast']['points'];
+                $start = $record['forecast']['phaseStart'];
+                // Warming::metrics skips the initialization point.
+                $record['forecast']['points'] = array_merge([$points[0]], array_filter(
+                    array_slice($points, 1),
+                    static fn(array $p): bool => $p['time'] >= $start
+                ));
+                foreach (['gallery', 'sofa'] as $room) {
+                    $metrics[$room]['phase'][$key] = Warming::metrics($record, $room, $diagnostic);
+                }
+            }
+            foreach (['gallery', 'sofa'] as $room) {
+                $metrics[$room]['coupled'] = Warming::metrics($candidate, $room, $diagnostic);
+            }
+        }
         return $metrics;
     }
 
     public static function render(array $j, string $status): string
     {
-        $html = '<div style="font:15px/1.5 system-ui;padding:12px"><h3>Ladeprofil · zusätzlicher Temperaturvergleich</h3><p>'
-            . htmlspecialchars($status, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
-            . '</p><p>Gleiche Nachtenergie, Wetterdaten und Modellparameter; nur die zeitliche Ladungsverteilung unterscheidet sich. '
-            . 'Vor Aufwärmbeginn eingefroren. Die gepaarte Referenz ist keine spätere tägliche Prognose. '
-            . 'Mehrere Planstände sind keine unabhängigen Aufwärmphasen.</p>';
+        $html = '<div style="font:15px/1.5 system-ui;padding:12px"><h3>Temperaturvergleich</h3><p>'
+            . htmlspecialchars($status, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>';
         foreach (array_reverse(array_slice($j['records'] ?? [], -3)) as $r) {
+            if (isset($r['forecast']['coupled'])) {
+                $html .= WarmingView::paired($r);
+            } else {
+                $reason = $r['forecast']['couplingIssue'] ?? 'Früherer Planstand ohne gekoppelte Prognose.';
+                $html .= '<p>' . htmlspecialchars($reason, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>';
+            }
+            $html .= '<details><summary>Kontrolle und separater Profilvergleich · gleiche Energie</summary>';
             $reference = ['records' => [$r]];
             $candidate = $r;
             $candidate['forecast']['points'] = $r['forecast']['profileComparison']['points'];
             $html .= '<h4>Referenz: gleichmäßige Ladung</h4>' . WarmingView::render($reference, 'Gepaarte Referenz');
             $view = WarmingView::render(['records' => [$candidate]], 'Zusätzliches Ladeprofil');
             $view = str_replace('Ladung gleichmäßig zwischen 23 und 07 Uhr', 'Ladung nach eingefrorenem Zeitprofil zwischen 23 und 07 Uhr', $view);
-            $html .= '<h4>Vergleich: neues Ladeprofil</h4>' . $view;
+            $html .= '<h4>Nur Ladeprofil</h4>' . $view . '</details>';
         }
         return $html . '</div>';
     }

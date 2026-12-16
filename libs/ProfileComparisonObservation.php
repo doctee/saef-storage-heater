@@ -51,9 +51,37 @@ trait ProfileComparisonObservation
             throw new RuntimeException('Ladeprofil-Vergleich benötigt das Aufwärmmodell.');
         }
         $c['chargeProfile'] = $models;
-        $c['comparisonMethodVersion'] = 1;
+        $c['comparisonMethodVersion'] = 2;
+        try {
+            $c['fanSourceHash'] = $this->fanComparisonConfiguration($config)['hash'] ?? null;
+        } catch (Throwable) {
+            // The fan observer reports its configuration error. Preserve the independent control.
+            $c['fanSourceHash'] = null;
+        }
         $c['hash'] = SAEF_CreateConfigurationHash($c);
         return $c;
+    }
+
+    private function frozenFanSource(array $c, array $plan, int $phaseStart): ?array
+    {
+        if ($c['fanSourceHash'] === null) {
+            return null;
+        }
+        try {
+            $records = FanComparison::journal($this->ReadAttributeString('FanComparisonJournal'))['records'];
+            $source = end($records);
+            if (
+                $source && $source['configurationHash'] === $c['fanSourceHash']
+                && $source['forecast']['plan']['hash'] === $plan['hash']
+                && $source['forecast']['phaseStart'] === $phaseStart
+                && ($source['evaluation']['state'] ?? '') === 'active' && $source['evaluation']['eligible']
+            ) {
+                return $source;
+            }
+        } catch (Throwable) {
+            // An unreadable source must never prevent measurement of an existing profile.
+        }
+        return null;
     }
 
     private function observeProfileComparison(array $config, int $now): void
@@ -91,11 +119,13 @@ trait ProfileComparisonObservation
             $phaseStart = min(array_filter([$projection['storageStart'], $projection['fanStart']], static fn(?int $t): bool => $t !== null));
             $window = FanComparison::issueWindow($phaseStart);
             $first = $window['cycle'];
+            $source = $this->frozenFanSource($c, $plan, $phaseStart);
             $last = $j['records'] === [] ? null : end($j['records']);
             if (
                 $last !== null && $last['configurationHash'] === $c['hash']
                 && $last['forecast']['plan']['hash'] === $plan['hash']
                 && $last['forecast']['phaseStart'] === $phaseStart
+                && ($source === null || ($last['forecast']['fanSourceHash'] ?? null) === $source['forecastHash'])
                 && $last['forecast']['issuedAt'] < $window['deadline']
                 && ($last['forecast']['profileComparison']['firstWarmingNight'] ?? null) === $first
             ) {
@@ -115,9 +145,26 @@ trait ProfileComparisonObservation
                 $this->profileComparisonDisplay($j, 'Vorwahl erkannt – wartet bis ' . $when . ' auf vollständige erste Aufwärmnacht ' . $first['date'], $context);
                 return;
             }
-            // Fresh inputs at this issue, not an old warming curve re-labelled as new.
-            $r = $this->issueWarming($c, $config, $plan, $now);
+            if ($source === null) {
+                $r = $this->issueWarming($c, $config, $plan, $now);
+            } else {
+                // Both curves start from identical frozen inputs. Never copy outcomes or lifecycle state.
+                $r = array_intersect_key($source, array_flip(['bindings', 'powerUnit', 'historyStart', 'forecast']));
+                unset($r['forecast']['fanComparison']);
+                $r += ['configurationHash' => $c['hash'], 'actual' => [], 'measurementErrors' => [],
+                    'settledAt' => null, 'checkedAt' => 0];
+            }
             $r['forecast']['profileComparison'] = ChargeProfile::build($r['forecast'], $c['chargeProfile'], $first);
+            if ($source === null) {
+                $r['forecast']['couplingIssue'] = 'Keine passende Ventilatorprognose.';
+            } else {
+                try {
+                    $r['forecast']['coupled'] = ChargeProfile::couple($r['forecast'], $source);
+                } catch (Throwable $e) {
+                    $r['forecast']['couplingIssue'] = substr($e->getMessage(), 0, 180);
+                }
+                $r['forecast']['fanSourceHash'] = $source['forecastHash'];
+            }
             if (
                 $plan['hash'] !== $this->readPlan($b, $config, $now)['hash']
                 || $c['hash'] !== $this->profileComparisonConfiguration($config)['hash']
@@ -161,6 +208,32 @@ trait ProfileComparisonObservation
     private function profileComparisonDisplay(array $j, string $status, array $context = []): void
     {
         $status = ComparisonLifecycle::status($j, $status);
+        $last = empty($j['records']) ? null : end($j['records']);
+        $v = $context['plan']['inputs']['values'] ?? [];
+        $eligible = $last && ($last['evaluation']['eligible'] ?? false)
+            && ($context['configurationHash'] ?? null) === $last['configurationHash'];
+        $current = $eligible && $last['evaluation']['state'] === 'active'
+            && $v['arrival'] === $last['forecast']['plan']['inputs']['values']['arrival']
+            && ($context['plan']['hash'] === $last['forecast']['plan']['hash'] || $v['storageRequested'] || $v['fanRequested']);
+        $previous = $eligible && in_array($last['evaluation']['state'], ['completed', 'arrived'], true)
+            && ($v['arrival'] <= $context['now'] || $v['presence']);
+        $preferred = ($current || $previous) && isset($last['forecast']['coupled']);
+        if ($current && !str_starts_with($status, 'Ladeprofil-Vergleich:')) {
+            if ($preferred) {
+                $status = 'Ventilatorenergie und Ladeprofil · Kontrolle gespeichert';
+            } elseif (isset($last['forecast']['couplingIssue'])) {
+                $status = 'Bisherige Prognose · ' . $last['forecast']['couplingIssue'];
+            }
+        }
+        $heading = '<p>' . htmlspecialchars($status, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>';
+        $control = $this->warmingControl;
+        if ($preferred) {
+            $heading .= ($previous ? '<h3>Letzte Aufwärmphase</h3>' : '') . WarmingView::paired($last);
+            $control = '<details><summary>Bisherige Prognose und weitere Planstände</summary>' . $control . '</details>';
+        } elseif (isset($context['configurationHash'])) {
+            $heading .= '<p><b>Ventilatorenergie und Ladeprofil</b> bei vollständiger Aufwärmnacht ohne Wechsel der Absenkung während der Ladung. Sonst gilt die bisherige Prognose.</p>';
+        }
+        $this->SetValue('WarmingComparison', $heading . $control);
         $this->SetValue('ProfileComparisonStatus', $status);
         $this->SetValue('ProfileComparison', ChargeProfile::render($j, $status));
     }

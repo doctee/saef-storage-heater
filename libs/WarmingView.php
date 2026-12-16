@@ -83,10 +83,37 @@ final class WarmingView
         return $html . '<p>Letzte 6 Planstände · maximal 48 im Journal · ' . ($j['discarded'] ?? 0) . ' abgeschlossene Stände durch Aufbewahrungsgrenze entfernt. Die Heizungsregelung bleibt unverändert.</p></div>';
     }
 
-    public static function chart(array $r, string $room, string $label): string
+    public static function paired(array $r): string
     {
         $f = $r['forecast'];
-        $values = array_column($f['points'], $room);
+        $control = $f['points'];
+        $r['forecast']['points'] = $f['coupled']['points'];
+        $end = end($r['forecast']['points']);
+        $old = end($control);
+        $html = '<section style="font:15px/1.5 system-ui;padding:12px"><h3>Bevorzugt · Ventilatorenergie und Ladeprofil</h3>'
+            . '<p>Gespeichert am ' . self::time($f['issuedAt']) . ' · Aufwärmstart ' . self::time($f['phaseStart'])
+            . ' · Prognose bis ' . self::time($f['end']) . '</p><p>' . self::e(ComparisonLifecycle::label($r)) . '</p>'
+            . '<p>Blau gestrichelt · bevorzugt &nbsp; Violett gepunktet · bisherige Prognose &nbsp; Orange · Messung</p>';
+        foreach (['gallery' => 'Galerie', 'sofa' => 'Wohnzimmer'] as $room => $label) {
+            $actual = $r['actual'][$room][$f['end']]['value'] ?? null;
+            $html .= '<h4>' . $label . ' · ' . self::time($f['end']) . '</h4><p><b>' . number_format($end[$room], 1, ',', '')
+                . ' °C</b> · Kontrolle ' . number_format($old[$room], 1, ',', '') . ' °C'
+                . ($actual === null ? '' : ' · Gemessen ' . number_format($actual, 1, ',', '') . ' °C') . '</p>'
+                . self::chart($r, $room, $label, $control);
+            $phase = $r['profileMetrics'][$room]['phase'] ?? [];
+            if (($phase['coupled']['n'] ?? 0) > 0) {
+                $html .= '<p>Mittlerer absoluter Fehler ab Aufwärmstart · ' . number_format($phase['coupled']['mae'], 2, ',', '')
+                    . ' °C · Kontrolle ' . number_format($phase['reference']['mae'], 2, ',', '')
+                    . ' °C · ' . $phase['coupled']['n'] . '/' . $phase['coupled']['expected'] . ' Messpunkte</p>';
+            }
+        }
+        return $html . '</section>';
+    }
+
+    public static function chart(array $r, string $room, string $label, array $control = []): string
+    {
+        $f = $r['forecast'];
+        $values = array_merge(array_column($f['points'], $room), array_column($control, $room));
         foreach ($r['actual'][$room] ?? [] as $p) {
             $values[] = $p['value'];
         }
@@ -99,6 +126,10 @@ final class WarmingView
             $v = $low + ($high - $low) * $i / 4;
             $yy = $y($v);
             $svg .= '<path d="M45 ' . $yy . 'H665" stroke="#8884"/><text x="40" y="' . ($yy + 4) . '" text-anchor="end" fill="currentColor" font-size="12">' . number_format($v, 1, ',', '') . '</text>';
+        }
+        if ($control !== []) {
+            $trace = array_map(static fn(array $p): string => $x($p['time']) . ',' . $y($p[$room]), $control);
+            $svg .= '<polyline points="' . implode(' ', $trace) . '" stroke="#a16ac8" stroke-width="2.5" stroke-dasharray="2 4" fill="none"/>';
         }
         $pred = [];
         $path = '';

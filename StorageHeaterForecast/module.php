@@ -117,6 +117,7 @@ class StorageHeaterForecast extends IPSModule
             $this->coolingDisplay([], [], 'Beobachtung deaktiviert');
             $this->warmingDisplay([], 'Beobachtung deaktiviert');
             $this->fanComparisonDisplay([], 'Beobachtung deaktiviert');
+            $this->profileComparisonDisplay([], 'Beobachtung deaktiviert');
             return;
         }
         try {
@@ -125,7 +126,7 @@ class StorageHeaterForecast extends IPSModule
                 $this->RegisterReference($id);
             }
             SAEF_UpdateRegistryEntry($this->GetIDForIdent('Registry'), 'configurationHash', $config['hash']);
-            SAEF_UpdateRegistryEntry($this->GetIDForIdent('Registry'), 'version', '0.13.0');
+            SAEF_UpdateRegistryEntry($this->GetIDForIdent('Registry'), 'version', '0.14.0');
             $this->configureCooling($config);
             $this->configurePlan($config);
             $this->configureWarming($config);

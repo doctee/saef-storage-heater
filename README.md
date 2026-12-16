@@ -300,3 +300,25 @@ begrenzt auf ±1 K. Messungen älter als 15 Minuten werden ausgelassen.
 der Variante in kWh und bei vorhandener Außenmessung in Kelvin.
 Die Hauptprognose, der angezeigte mittlere Fehler und die Aufwärmvergleiche
 verwenden weiter ihre bisherige Wetterberechnung.
+
+## Version 0.14.0
+
+Für geplante Aufwärmphasen zeigt die Temperaturansicht bevorzugt die
+Ventilatorenergie mit dem gespeicherten Ladeprofil. Die blaue Kurve enthält
+die neu simulierte Thermostatantwort, die violette die bisherige Prognose
+mit gleichmäßiger Ladung. Orange zeigt die gemeinsamen Messpunkte.
+
+Das Ladeprofiljournal enthält die Kontrolle in `forecast.points` und die
+zusätzliche Prognose in `forecast.coupled`. Beide verwenden dieselben
+eingefrorenen Eingangsdaten. Die Energie vollständiger Aufwärmnächte stammt
+einmalig aus der passenden Ventilatorprognose. Der simulierte Lüfterlauf
+fließt nicht erneut in die Energie ein. Frühere Nächte und Randabschnitte
+behalten ihre bisherige Energieschätzung. Ohne passende Vorhersage vor
+Aufwärmstart und vor 22 Uhr der ersten Nacht, bei unterbrochener Freigabe
+oder bei einem Wechsel der Absenkung zwischen 23 und 07 Uhr bleibt die
+bisherige Temperaturprognose maßgeblich. Eine nachträgliche Ergänzung nach
+Fristablauf ist ausgeschlossen. Die separate reine Profilvariante bleibt erhalten.
+
+`profileMetrics` enthält je Raum auch den Vergleich `phase` ab Aufwärmstart.
+Abgebrochene, ersetzte und ungeklärte Pläne zählen nur zur Diagnose.
+Abendprognose, Spontanbesuche und Heizungsregelung bleiben unverändert.
